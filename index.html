@@ -3486,6 +3486,41 @@ function Settings({ tenant, user, userRole, qboConnected, settings, onClose, onQ
     setCustCount(count || 0);
   };
 
+  // Each account works with one QuickBooks company. Show which one, and let the owner
+  // switch deliberately (which clears the old company's synced data first).
+  const [qboCompany, setQboCompany] = useState({ realm: null, name: null });
+  const loadQboCompany = async () => {
+    const { data } = await supabase.from("tenants")
+      .select("qbo_realm_id, qbo_company_name").eq("id", tenant.id).maybeSingle();
+    setQboCompany({ realm: data?.qbo_realm_id || null, name: data?.qbo_company_name || null });
+  };
+  useEffect(() => { loadQboCompany(); }, [qboConnected]);
+
+  const switchQboCompany = async () => {
+    const nm = qboCompany.name ? `"${qboCompany.name}"` : "the current QuickBooks company";
+    if (!confirm(
+      `Switch QuickBooks company?\n\n` +
+      `This disconnects ${nm} and removes everything synced from it:\n` +
+      `\u2022 all synced products, and the price-level prices set on them\n` +
+      `\u2022 the link to its customers (they're hidden, not deleted)\n\n` +
+      `Work orders are kept. Invoices already sent to ${nm} stay there and can no longer be edited from this app.\n\n` +
+      `After this you can connect a different QuickBooks company.`)) return;
+    const typed = prompt("Type SWITCH to confirm.");
+    if ((typed || "").trim().toUpperCase() !== "SWITCH") return;
+    if (qboConnected) {
+      const { data, error } = await supabase.functions.invoke("qbo-disconnect", { body: { tenant_id: tenant.id } });
+      if (error || !data || !data.success) {
+        alert("Could not disconnect QuickBooks: " + ((data && data.error) || (error ? await fnErrMsg(error) : "unknown")));
+        return;
+      }
+    }
+    const { data, error } = await supabase.rpc("fn_switch_qbo_company", { p_tenant_id: tenant.id });
+    onQboChange();
+    if (error) { alert("Could not switch QuickBooks company: " + error.message); return; }
+    loadItemCount(); loadCustCount(); loadQboCompany();
+    alert(`Done. Removed ${data.items_removed} products and ${data.prices_removed} price-level prices, and unlinked ${data.customers_unlinked} customers.\n\nYou can now connect a different QuickBooks company.`);
+  };
+
   const connectQbo = async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -3722,6 +3757,15 @@ function Settings({ tenant, user, userRole, qboConnected, settings, onClose, onQ
                 </>
               )}
             </div>
+            {isAdmin && qboCompany.realm && (
+              <div style={{marginTop:10, padding:"10px 12px", background:"#fafaf6", borderRadius:6, fontSize:12, color:"var(--muted)", lineHeight:1.5}}>
+                Linked QuickBooks company: <b style={{color:"var(--ink, #15212e)"}}>{qboCompany.name || "name not available"}</b>.
+                {" "}This account works with one QuickBooks company.
+                {userRole === "owner"
+                  ? <> <button className="btn-text" onClick={switchQboCompany} style={{color:"var(--red)"}}>Switch QuickBooks company</button></>
+                  : " Only the account owner can switch it."}
+              </div>
+            )}
           </div>
 
           <div className="settings-section">
