@@ -3476,9 +3476,13 @@ function Settings({ tenant, user, userRole, qboConnected, settings, onClose, onQ
   };
 
   const loadCustCount = async () => {
+    // Count only customers linked to the connected QuickBooks company and active,
+    // so the number matches QuickBooks' active customer list.
     const { count } = await supabase.from("customers")
       .select("id", { count: "exact", head: true })
-      .eq("tenant_id", tenant.id);
+      .eq("tenant_id", tenant.id)
+      .eq("active", true)
+      .not("qbo_id", "is", null);
     setCustCount(count || 0);
   };
 
