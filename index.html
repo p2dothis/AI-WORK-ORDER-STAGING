@@ -2,6 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
+<!-- Clickjacking defence (UVC 3.2.1.4). GitHub Pages can't send X-Frame-Options, so the page
+     stays hidden unless it is the top window; if it's framed, it breaks out of the frame. -->
+<style id="anti-clickjack">html{display:none !important;}</style>
+<script>
+(function(){
+  try {
+    if (window.self === window.top) {
+      var g = document.getElementById("anti-clickjack"); if (g) g.parentNode.removeChild(g);
+    } else {
+      window.top.location = window.self.location;
+    }
+  } catch (e) { /* cross-origin frame: stay hidden */ }
+})();
+</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://dytwgdabigwxmdfpdday.supabase.co wss://dytwgdabigwxmdfpdday.supabase.co; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"/>
+<meta name="referrer" content="strict-origin-when-cross-origin"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
   <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,12 +28,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.0/dist/umd/supabase.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.0/dist/umd/supabase.js" integrity="sha384-4gGeyPSquYHrZEJmJCQzoCNHpg6DDGf2QladEfZjglbzKQ9rnJtLT7kDFMJS3LIN" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@8.1.9/babel.min.js" integrity="sha384-5zTwgcsw1Dxbsbh3fMxXlVdHDNnuN1M0tr+UPPKrNbjRvcPfmphW6lq1H1De71uk" crossorigin="anonymous"></script>
 <style>
 :root {
   /* shared shell */
@@ -425,6 +441,19 @@ function findBlanket(list, po) {
 }
 const today = () => new Date().toISOString().split("T")[0];
 
+// ─── IDLE SIGN-OUT (UVC 3.2.2.1) ─────────────────────────────────────────────
+// 15 minutes with no taps, clicks or typing signs the user out, including when the
+// app was closed or the phone slept: the last-activity time is kept on the device.
+const IDLE_MS = 15 * 60 * 1000;
+const IDLE_KEY = "p2wo_last_active";
+const markActive = () => { try { localStorage.setItem(IDLE_KEY, String(Date.now())); } catch (_e) {} };
+const idleExpired = () => {
+  try { const t = +localStorage.getItem(IDLE_KEY) || 0; return t > 0 && Date.now() - t > IDLE_MS; }
+  catch (_e) { return false; }
+};
+// Arriving from an email link (reset, confirm, invite) counts as fresh activity.
+if (/access_token=|type=recovery|type=signup|type=invite/.test(window.location.hash || "")) markActive();
+
 // ─── ROOT ────────────────────────────────────────────────────────────────────
 function App() {
   const [view, setView] = useState("loading");
@@ -434,10 +463,36 @@ function App() {
   const [canInvoice, setCanInvoice] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recovery, setRecovery] = useState(false); // arrived from a password-reset email
+  const [idleOut, setIdleOut] = useState(false);
+
+  const expireSession = async () => {
+    try { await supabase.auth.signOut({ scope: "local" }); } catch (_e) {}
+    try { localStorage.removeItem(IDLE_KEY); } catch (_e) {}
+    setIdleOut(true); setUser(null); setTenant(null); setView("signin");
+  };
+
+  // While signed in: record activity, and check every 30 seconds for 15 idle minutes.
+  useEffect(() => {
+    if (!user) return;
+    markActive();
+    let lastWrite = 0;
+    const onAct = () => { const n = Date.now(); if (n - lastWrite > 15000) { lastWrite = n; markActive(); } };
+    const onVis = () => { if (document.visibilityState === "visible" && idleExpired()) expireSession(); };
+    const evs = ["pointerdown", "keydown", "touchstart", "wheel", "scroll"];
+    evs.forEach(ev => window.addEventListener(ev, onAct, { passive: true, capture: true }));
+    document.addEventListener("visibilitychange", onVis);
+    const timer = setInterval(() => { if (idleExpired()) expireSession(); }, 30000);
+    return () => {
+      evs.forEach(ev => window.removeEventListener(ev, onAct, { capture: true }));
+      document.removeEventListener("visibilitychange", onVis);
+      clearInterval(timer);
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     if (/type=recovery/.test(window.location.hash || "")) setRecovery(true);
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user && idleExpired()) { expireSession(); return; }
       if (session?.user) loadUser(session.user);
       else {
         const want = (new URLSearchParams(window.location.search).get("view") || "").toLowerCase();
@@ -445,9 +500,10 @@ function App() {
       }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, session) => {
-      if (_e === "PASSWORD_RECOVERY") setRecovery(true);
+      if (_e === "PASSWORD_RECOVERY") { markActive(); setRecovery(true); }
+      if (session?.user && idleExpired()) { expireSession(); return; }
       if (session?.user) loadUser(session.user);
-      else { setUser(null); setTenant(null); setView("landing"); }
+      else { setUser(null); setTenant(null); setView(v => v === "signin" ? "signin" : "landing"); }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -500,11 +556,11 @@ function App() {
   };
 
   if (recovery) return user
-    ? <SetNewPassword onDone={() => { setRecovery(false); try { history.replaceState(null, "", window.location.pathname); } catch (_e) {} }} />
+    ? <SetNewPassword email={user.email} onDone={() => { setRecovery(false); try { history.replaceState(null, "", window.location.pathname); } catch (_e) {} }} />
     : <div className="auth-wrap"><div>Loading…</div></div>;
   if (view === "loading") return <div className="auth-wrap"><div>Loading…</div></div>;
   if (view === "landing") return <Landing onSignup={()=>setView("signup")} onSignin={()=>setView("signin")} />;
-  if (view === "signin")  return <SignIn onSwitchSignup={()=>setView("signup")} onBack={()=>setView("landing")} />;
+  if (view === "signin")  return <SignIn notice={idleOut ? "You were signed out after 15 minutes of inactivity. Please sign in again." : ""} onSwitchSignup={()=>setView("signup")} onBack={()=>setView("landing")} />;
   if (view === "signup")  return <SignUp onSwitchSignin={()=>setView("signin")} onBack={()=>setView("landing")} />;
   if (view === "wizard")  return <SetupWizard user={user} onComplete={(t)=>{setTenant(t);setView("app");}} />;
   if (view === "app")     return <WorkOrderApp user={user} tenant={tenant} userRole={userRole} canInvoice={canInvoice} />;
@@ -533,16 +589,47 @@ function Landing({ onSignup, onSignin }) {
 // Where password-reset emails send people back to (this exact app URL)
 const APP_URL = () => window.location.origin + window.location.pathname;
 
-function SetNewPassword({ onDone }) {
+// Password rules (UVC 3.2.1.3). The same rules are enforced by Supabase Auth on the
+// server (min length + required character types); this gives the user clear feedback.
+// 72 is the hard ceiling of the bcrypt hashing the auth server uses.
+const PW_MIN = 12, PW_MAX = 72;
+const PW_COMMON = ["password","passw0rd","123456","qwerty","letmein","welcome","admin","iloveyou","monkey","dragon","abc123","workorder","workorders","prompted","quickbooks","p2work"];
+function passwordProblems(pw, email) {
+  const p = String(pw || ""), low = p.toLowerCase(), out = [];
+  if (p.length < PW_MIN) out.push(`at least ${PW_MIN} characters`);
+  if (p.length > PW_MAX) out.push(`no more than ${PW_MAX} characters`);
+  if (!/[a-z]/.test(p)) out.push("a lowercase letter");
+  if (!/[A-Z]/.test(p)) out.push("an uppercase letter");
+  if (!/[0-9]/.test(p)) out.push("a number");
+  if (!/[^A-Za-z0-9]/.test(p)) out.push("a symbol (like ! # $ %)");
+  const user = String(email || "").split("@")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (user.length >= 4 && low.replace(/[^a-z0-9]/g, "").includes(user)) out.push("not contain your email name");
+  if (PW_COMMON.some(w => low.includes(w))) out.push("not contain a common word like \"password\"");
+  if (/(.)\1\1\1/.test(p)) out.push("not repeat the same character 4 times");
+  return out;
+}
+const PW_HINT = `At least ${PW_MIN} characters, with uppercase, lowercase, a number and a symbol.`;
+function PasswordRules({ pw, email }) {
+  if (!pw) return <div style={{fontSize:12,color:"var(--muted)",marginTop:4}}>{PW_HINT}</div>;
+  const probs = passwordProblems(pw, email);
+  return probs.length
+    ? <div style={{fontSize:12,color:"var(--red)",marginTop:4}}>Needs {probs.join(", ")}.</div>
+    : <div style={{fontSize:12,color:"var(--go)",marginTop:4}}>✓ Strong password</div>;
+}
+
+function SetNewPassword({ onDone, email }) {
   const [pw,setPw]=useState(""); const [pw2,setPw2]=useState("");
   const [err,setErr]=useState(""); const [ok,setOk]=useState(false); const [busy,setBusy]=useState(false);
   const submit=async e=>{ e.preventDefault(); setErr("");
-    if (pw.length < 8) { setErr("Use at least 8 characters."); return; }
+    const probs = passwordProblems(pw, email);
+    if (probs.length) { setErr("Your password needs " + probs.join(", ") + "."); return; }
     if (pw !== pw2) { setErr("Those passwords don't match."); return; }
     setBusy(true);
     const { error } = await supabase.auth.updateUser({ password: pw });
+    if (error) { setBusy(false); setErr(error.message); return; }
+    // UVC 3.2.2.2: a new password ends every other session for this account.
+    try { await supabase.auth.signOut({ scope: "others" }); } catch (_e) {}
     setBusy(false);
-    if (error) { setErr(error.message); return; }
     setOk(true); setTimeout(onDone, 1200);
   };
   return (
@@ -555,7 +642,8 @@ function SetNewPassword({ onDone }) {
       {ok ? <div style={{background:"#eef6f1",border:"1px solid #2ca01c",borderRadius:6,padding:"10px 12px",fontSize:13}}>✓ Password updated — taking you in…</div> : (
       <form onSubmit={submit}>
         <div className="fg"><label className="label">New password</label>
-          <input className="input" type="password" value={pw} onChange={e=>setPw(e.target.value)} required autoFocus minLength={8} placeholder="At least 8 characters"/></div>
+          <input className="input" type="password" value={pw} onChange={e=>setPw(e.target.value)} required autoFocus minLength={PW_MIN} maxLength={PW_MAX} autoComplete="new-password"/>
+          <PasswordRules pw={pw} email={email}/></div>
         <div className="fg"><label className="label">Confirm new password</label>
           <input className="input" type="password" value={pw2} onChange={e=>setPw2(e.target.value)} required/></div>
         <button type="submit" className="btn btn-primary btn-full" disabled={busy}>{busy?"Saving…":"Save new password"}</button>
@@ -563,11 +651,12 @@ function SetNewPassword({ onDone }) {
     </div></div>);
 }
 
-function SignIn({ onSwitchSignup, onBack }) {
+function SignIn({ onSwitchSignup, onBack, notice }) {
   const [email,setEmail]=useState(""); const [password,setPassword]=useState("");
   const [err,setErr]=useState(""); const [loading,setLoading]=useState(false);
   const [forgot,setForgot]=useState(false); const [sent,setSent]=useState(false);
   const submit=async e=>{e.preventDefault();setErr("");setLoading(true);
+    markActive();
     const {error}=await supabase.auth.signInWithPassword({email,password});
     if(error)setErr(error.message); setLoading(false);};
   const sendReset=async e=>{ e.preventDefault(); setErr("");
@@ -604,6 +693,7 @@ function SignIn({ onSwitchSignup, onBack }) {
         <>
           <h2 className="auth-h2">Welcome back</h2>
           <p className="auth-sub">Sign in to your account</p>
+          {notice && !err && <div className="alert alert-error">{notice}</div>}
           {err && <div className="alert alert-error">{err}</div>}
           <form onSubmit={submit}>
             <div className="fg"><label className="label">Email</label>
@@ -623,7 +713,10 @@ function SignIn({ onSwitchSignup, onBack }) {
 function SignUp({ onSwitchSignin, onBack }) {
   const [email,setEmail]=useState(""); const [password,setPassword]=useState("");
   const [err,setErr]=useState(""); const [success,setSuccess]=useState(false); const [loading,setLoading]=useState(false);
-  const submit=async e=>{e.preventDefault();setErr("");setLoading(true);
+  const submit=async e=>{e.preventDefault();setErr("");
+    const probs = passwordProblems(password, email);
+    if (probs.length) { setErr("Your password needs " + probs.join(", ") + "."); return; }
+    setLoading(true);
     const {error}=await supabase.auth.signUp({email,password,options:{emailRedirectTo:APP_URL()+"?view=signin"}});
     if(error)setErr(error.message); else setSuccess(true); setLoading(false);};
   if(success) return (
@@ -643,8 +736,9 @@ function SignUp({ onSwitchSignin, onBack }) {
       <form onSubmit={submit}>
         <div className="fg"><label className="label">Email</label>
           <input className="input" type="email" value={email} onChange={e=>setEmail(e.target.value)} required autoFocus/></div>
-        <div className="fg"><label className="label">Password (min 6 chars)</label>
-          <input className="input" type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={6}/></div>
+        <div className="fg"><label className="label">Password</label>
+          <input className="input" type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={PW_MIN} maxLength={PW_MAX} autoComplete="new-password"/>
+          <PasswordRules pw={password} email={email}/></div>
         <button type="submit" className="btn btn-primary btn-full" disabled={loading}>{loading?"Creating account…":"Create Account & Start Trial"}</button>
       </form>
       <div className="auth-foot">Have an account? <button className="btn-link" onClick={onSwitchSignin}>Sign in</button></div>
