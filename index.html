@@ -16,7 +16,7 @@
   } catch (e) { /* cross-origin frame: stay hidden */ }
 })();
 </script>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://dytwgdabigwxmdfpdday.supabase.co wss://dytwgdabigwxmdfpdday.supabase.co; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://dytwgdabigwxmdfpdday.supabase.co wss://dytwgdabigwxmdfpdday.supabase.co https://challenges.cloudflare.com; worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"/>
 <meta name="referrer" content="strict-origin-when-cross-origin"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
   <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=">
@@ -589,6 +589,54 @@ function Landing({ onSignup, onSignin }) {
 // Where password-reset emails send people back to (this exact app URL)
 const APP_URL = () => window.location.origin + window.location.pathname;
 
+// CAPTCHA (UVC 3.2.1.1). Cloudflare Turnstile token sent with sign-in, sign-up and
+// password-reset requests; Supabase Auth verifies it on the server, so scripted
+// password guessing is refused. Shows a small check box only when Cloudflare is unsure.
+const TURNSTILE_SITE_KEY = "0x4AAAAAAG-7Wdt1y8T1gnig";
+let _tsLoading = null;
+function loadTurnstile() {
+  if (window.turnstile) return Promise.resolve();
+  if (!_tsLoading) _tsLoading = new Promise((res, rej) => {
+    const sc = document.createElement("script");
+    sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    sc.async = true;
+    sc.onload = () => res();
+    sc.onerror = () => { _tsLoading = null; rej(new Error("Couldn't load the security check. Check your connection and try again.")); };
+    document.head.appendChild(sc);
+  });
+  return _tsLoading;
+}
+function getCaptchaToken() {
+  return loadTurnstile().then(() => new Promise((resolve, reject) => {
+    const ov = document.createElement("div");
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(21,33,46,.55);display:flex;align-items:center;justify-content:center;z-index:99999;padding:16px";
+    const card = document.createElement("div");
+    card.style.cssText = "background:#fff;border-radius:10px;padding:18px;max-width:340px;width:100%;text-align:center;font-family:Inter,system-ui,sans-serif";
+    const t = document.createElement("div");
+    t.textContent = "Quick security check…";
+    t.style.cssText = "font-weight:600;margin-bottom:12px;color:#15212e";
+    const box = document.createElement("div");
+    box.style.cssText = "display:flex;justify-content:center;min-height:70px";
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.textContent = "Cancel";
+    cancel.style.cssText = "margin-top:10px;background:none;border:none;color:#6b7480;font-size:13px;cursor:pointer";
+    card.append(t, box, cancel); ov.appendChild(card); document.body.appendChild(ov);
+    let id = null, done = false;
+    const finish = (fn, v) => { if (done) return; done = true; try { if (id !== null) window.turnstile.remove(id); } catch (_e) {} ov.remove(); fn(v); };
+    cancel.onclick = () => finish(reject, new Error("Security check cancelled."));
+    try {
+      id = window.turnstile.render(box, {
+        sitekey: TURNSTILE_SITE_KEY,
+        action: "auth",
+        callback: tok => finish(resolve, tok),
+        "error-callback": () => finish(reject, new Error("The security check failed. Please try again.")),
+        "expired-callback": () => finish(reject, new Error("The security check expired. Please try again.")),
+        "timeout-callback": () => finish(reject, new Error("The security check timed out. Please try again.")),
+      });
+    } catch (e) { finish(reject, new Error("Couldn't start the security check. Please try again.")); }
+  }));
+}
+
 // Password rules (UVC 3.2.1.3). The same rules are enforced by Supabase Auth on the
 // server (min length + required character types); this gives the user clear feedback.
 // 72 is the hard ceiling of the bcrypt hashing the auth server uses.
@@ -656,13 +704,17 @@ function SignIn({ onSwitchSignup, onBack, notice }) {
   const [err,setErr]=useState(""); const [loading,setLoading]=useState(false);
   const [forgot,setForgot]=useState(false); const [sent,setSent]=useState(false);
   const submit=async e=>{e.preventDefault();setErr("");setLoading(true);
+    let captchaToken;
+    try { captchaToken = await getCaptchaToken(); } catch (ce) { setErr(ce.message); setLoading(false); return; }
     markActive();
-    const {error}=await supabase.auth.signInWithPassword({email,password});
+    const {error}=await supabase.auth.signInWithPassword({email,password,options:{captchaToken}});
     if(error)setErr(error.message); setLoading(false);};
   const sendReset=async e=>{ e.preventDefault(); setErr("");
     if (!email.trim()) { setErr("Enter your email address first."); return; }
     setLoading(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: APP_URL() });
+    let captchaToken;
+    try { captchaToken = await getCaptchaToken(); } catch (ce) { setErr(ce.message); setLoading(false); return; }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: APP_URL(), captchaToken });
     setLoading(false);
     if (error) { setErr(error.message); return; }
     setSent(true);
@@ -717,7 +769,9 @@ function SignUp({ onSwitchSignin, onBack }) {
     const probs = passwordProblems(password, email);
     if (probs.length) { setErr("Your password needs " + probs.join(", ") + "."); return; }
     setLoading(true);
-    const {error}=await supabase.auth.signUp({email,password,options:{emailRedirectTo:APP_URL()+"?view=signin"}});
+    let captchaToken;
+    try { captchaToken = await getCaptchaToken(); } catch (ce) { setErr(ce.message); setLoading(false); return; }
+    const {error}=await supabase.auth.signUp({email,password,options:{emailRedirectTo:APP_URL()+"?view=signin",captchaToken}});
     if(error)setErr(error.message); else setSuccess(true); setLoading(false);};
   if(success) return (
     <div className="auth-wrap"><div className="auth-card">
@@ -2224,7 +2278,9 @@ function TeamSection({ tenant, currentUserId, onTeamChange }) {
   // Lost password: email them a reset link. Only the owner of that inbox can use it.
   const sendReset = async (email) => {
     if (!confirm(`Email a password-reset link to ${email}?`)) return;
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: APP_URL() });
+    let captchaToken;
+    try { captchaToken = await getCaptchaToken(); } catch (ce) { alert(ce.message); return; }
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: APP_URL(), captchaToken });
     if (error) alert(`Could not send: ${error.message}`);
     else alert(`✅ Reset link sent to ${email}.\n\nThey'll get an email with a link to choose a new password. If it doesn't arrive in a few minutes, have them check spam — or they can tap "Forgot password?" on the sign-in screen themselves.`);
   };
