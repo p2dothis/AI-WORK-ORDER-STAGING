@@ -592,7 +592,7 @@ const APP_URL = () => window.location.origin + window.location.pathname;
 // CAPTCHA (UVC 3.2.1.1). Cloudflare Turnstile token sent with sign-in, sign-up and
 // password-reset requests; Supabase Auth verifies it on the server, so scripted
 // password guessing is refused. Shows a small check box only when Cloudflare is unsure.
-const TURNSTILE_SITE_KEY = "0x4AAAAAAG-7Wdt1y8T1gnig";
+const TURNSTILE_SITE_KEY = "0x4AAAAAAHKK7VhMog6WQzuR";
 let _tsLoading = null;
 function loadTurnstile() {
   if (window.turnstile) return Promise.resolve();
