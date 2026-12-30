@@ -47,7 +47,7 @@
   // Tell the app window to re-check its connection status right away.
   try {
     if (window.opener) {
-      window.opener.postMessage({ type: "qbo-connected", success: ok }, "*");
+      window.opener.postMessage({ type: "qbo-connected", success: ok }, window.location.origin);
     }
   } catch (e) {}
 
