@@ -6,5 +6,4 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=()
-  Cross-Origin-Opener-Policy: same-origin-allow-popups
   Cache-Control: no-store
